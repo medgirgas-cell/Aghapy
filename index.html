@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>خدمة مارمينا</title>
+<link href="https://fonts.googleapis.com/css2?family=Readex+Pro:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#f3f6f5;--card:#fff;--ink:#14302b;--line:#cfdcd8;--in:#0f7a55;--out:#b3362c}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1b19;--card:#182724;--ink:#e6efec;--line:#314743;--in:#4cc99a;--out:#f08a7f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:'Readex Pro',Tahoma,sans-serif}
+main{max-width:720px;margin:auto;padding:16px}
+h1{font-size:1.3rem}
+.box{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px}
+.sum{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;border-bottom:4px double var(--ink)}
+.sum b{display:block;font-size:1.25rem}
+.in{color:var(--in)}.out{color:var(--out)}
+form{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+input,select,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px;width:100%;min-width:0}
+button{cursor:pointer;font-weight:600}
+.main{background:var(--ink);color:var(--card);grid-column:1/-1}
+.full{grid-column:1/-1}
+.row{display:flex;gap:8px;align-items:center;border-top:1px solid var(--line);padding:8px 0}
+.row div{flex:1;min-width:0;overflow-wrap:anywhere}
+.row button{width:auto;padding:4px 10px}
+.wh{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;font-weight:600}
+small{opacity:.75}
+.bar{display:flex;gap:8px;margin-bottom:12px}
+</style>
+</head>
+<body>
+<main>
+<h1>خدمة مارمينا: الإيرادات والمصروفات</h1>
+<div class="box sum">
+  <div>الإيرادات<b class="in" id="tin">0</b></div>
+  <div>المصروفات<b class="out" id="tout">0</b></div>
+  <div>الرصيد<b id="bal">0</b></div>
+</div>
+<form class="box" id="f">
+  <select id="type"><option value="out">مصروف</option><option value="in">إيراد</option></select>
+  <input id="date" type="date" required aria-label="التاريخ">
+  <input id="amount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="المبلغ" required>
+  <select id="category" aria-label="البند" required></select>
+  <input id="note" class="full" placeholder="تفاصيل: اسم الصنف أو المناسبة (اختياري)">
+  <button class="main" id="save">إضافة</button>
+</form>
+<div class="bar"><button id="sync">مزامنة</button><button id="csv">تصدير Excel</button></div>
+<p><small id="status" role="status"></small></p>
+<details class="box"><summary>إجمالي كل بند</summary><div id="cats"></div></details>
+<div id="weeks"></div>
+<details class="box">
+  <summary>إعدادات المزامنة</summary>
+  <p><input id="url" placeholder="رابط Web App (ينتهي بـ /exec)" dir="ltr"></p>
+  <p><input id="key" type="password" placeholder="كلمة السر"></p>
+  <button id="cfg">حفظ الإعدادات</button>
+</details>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
+const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { $('status').textContent = 'تعذر الحفظ على الجهاز'; } };
+let data = load('svc_data', []), cfg = load('svc_cfg', {url:'', key:''}), editing = null, busy = false, again = false;
+const CATS = {
+  out: ['خبز','بسكويت','مأكولات أخرى','هدايا الأسبوع','هدايا المناسبات','مصروفات أخرى'],
+  in: ['عطاء أولى وتانية','عطاء تالتة ورابعة','عطاء خامسة وسادسة','اشتراكات','تبرعات']
+};
+const fill = () => $('category').innerHTML = CATS[$('type').value].map(c => `<option>${c}</option>`).join('');
+const byCat = l => ['in','out'].flatMap(t => CATS[t].map(c => [t, c, total(l.filter(r => r.category === c), t)])).filter(x => x[2])
+  .map(([t, c, v]) => `<div class="row"><div>${c}</div><b class="${t}">${fmt(v)}</b></div>`).join('');
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt = n => n.toLocaleString('en-US', {maximumFractionDigits:2});
+const iso = d => new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const weekStart = s => { const d = new Date(s + 'T12:00'); d.setDate(d.getDate() - (d.getDay() + 2) % 7); return iso(d); };
+const live = () => data.filter(r => !r.deleted).sort((a, b) => b.date.localeCompare(a.date));
+const total = (l, t) => l.filter(r => r.type === t).reduce((s, r) => s + Math.round(r.amount * 100), 0) / 100;
+
+function render() {
+  const all = live(), weeks = {};
+  $('tin').textContent = fmt(total(all, 'in'));
+  $('tout').textContent = fmt(total(all, 'out'));
+  $('bal').textContent = fmt(total(all, 'in') - total(all, 'out'));
+  $('cats').innerHTML = byCat(all) || '<p>لسه مفيش حركات.</p>';
+  all.forEach(r => (weeks[weekStart(r.date)] ||= []).push(r));
+  $('weeks').innerHTML = Object.keys(weeks).sort().reverse().map(w => {
+    const l = weeks[w], i = total(l, 'in'), o = total(l, 'out');
+    return `<section class="box"><div class="wh"><span>أسبوع ${w}</span><span><span class="in">+${fmt(i)}</span> <span class="out">−${fmt(o)}</span> = ${fmt(i - o)}</span></div>` +
+      `<details><summary>ملخص الأسبوع بالبنود</summary>${byCat(l)}</details>` +
+      l.map(r => `<div class="row"><div>${esc(r.category)}<br><small>${esc(r.date)} ${esc(r.note)}</small></div><b class="${r.type === 'in' ? 'in' : 'out'}">${fmt(Number(r.amount))}</b><button data-e="${esc(r.id)}">تعديل</button><button data-d="${esc(r.id)}">حذف</button></div>`).join('') + '</section>';
+  }).join('') || '<p>لسه مفيش حركات. سجّل أول إيراد أو مصروف من فوق.</p>';
+}
+
+async function sync() {
+  if (!cfg.url) { $('status').textContent = 'محفوظ على الجهاز ده بس. اضبط إعدادات المزامنة.'; return; }
+  if (busy) { again = true; return; }
+  busy = true; $('status').textContent = 'جاري المزامنة…';
+  try {
+    const res = await (await fetch(cfg.url, {method:'POST', body: JSON.stringify({key: cfg.key, records: data})})).json();
+    if (res.error) throw new Error(res.error);
+    const map = {};
+    res.records.concat(data).forEach(r => { if (!map[r.id] || r.updatedAt > map[r.id].updatedAt) map[r.id] = r; });
+    data = Object.values(map); store('svc_data', data); render();
+    $('status').textContent = 'تمت المزامنة ' + new Date().toLocaleTimeString('ar-EG');
+  } catch (e) {
+    $('status').textContent = 'المزامنة فشلت (' + e.message + '). البيانات محفوظة على الجهاز.';
+  }
+  busy = false;
+  if (again) { again = false; sync(); }
+}
+
+function commit() { store('svc_data', data); render(); sync(); }
+
+$('f').onsubmit = e => {
+  e.preventDefault();
+  const r = {id: editing || Date.now().toString(36) + Math.random().toString(36).slice(2, 8), date: $('date').value, type: $('type').value,
+    amount: Number($('amount').value), category: $('category').value, note: $('note').value.trim(), updatedAt: Date.now(), deleted: false};
+  data = data.filter(x => x.id !== r.id).concat(r);
+  editing = null; $('save').textContent = 'إضافة';
+  $('amount').value = $('note').value = '';
+  commit();
+};
+$('weeks').onclick = e => {
+  const {e: ed, d} = e.target.dataset, r = data.find(x => x.id === (ed || d));
+  if (!r) return;
+  if (d) {
+    if (!confirm('تحذف الحركة دي؟')) return;
+    r.deleted = true; r.updatedAt = Date.now(); commit();
+  } else {
+    editing = r.id;
+    $('type').value = r.type; fill();
+    ['date','amount','category','note'].forEach(k => $(k).value = r[k]);
+    $('save').textContent = 'حفظ التعديل'; scrollTo(0, 0);
+  }
+};
+$('type').onchange = fill; fill();
+$('cfg').onclick = () => { cfg = {url: $('url').value.trim(), key: $('key').value}; store('svc_cfg', cfg); sync(); };
+$('sync').onclick = sync;
+$('csv').onclick = () => {
+  const q = s => '"' + String(s).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
+  const rows = [['الأسبوع','التاريخ','النوع','البند','المبلغ','ملاحظات']].concat(live().map(r => [weekStart(r.date), r.date, r.type === 'in' ? 'إيراد' : 'مصروف', r.category, r.amount, r.note]));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(x => x.map(q).join(',')).join('\n')], {type:'text/csv'}));
+  a.download = 'marmina-service.csv'; a.click();
+};
+$('date').value = iso(new Date());
+$('url').value = cfg.url; $('key').value = cfg.key;
+addEventListener('online', sync);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
+render(); sync();
+</script>
+</body>
+</html>
