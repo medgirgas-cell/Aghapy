@@ -2,9 +2,9 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     match /entries/{id} {
-      // اكتب هنا إيميلات الخدام المسموح لهم فقط (بحروف صغيرة)
+      // الـ UID لكل خادم مسموح له. لإضافة خادم: ضيف UID بتاعه بعد فاصلة
       allow read, write: if request.auth != null
-        && request.auth.token.email in ['khadem1@example.com', 'khadem2@example.com'];
+        && request.auth.uid in ['wqqmEbbBScfYBPiePkM8CfVsNna2'];
     }
   }
 }
