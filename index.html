@@ -4,6 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>خدمة مارمينا</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#14302b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="خدمة مارمينا">
 <link href="https://fonts.googleapis.com/css2?family=Readex+Pro:wght@400;600&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:light;--bg:#f3f6f5;--card:#fff;--ink:#14302b;--line:#cfdcd8;--in:#0f7a55;--out:#b3362c}
@@ -28,39 +34,50 @@ button{cursor:pointer;font-weight:600}
 small{opacity:.75}
 .bar{display:flex;gap:8px;margin-bottom:12px}
 [hidden]{display:none!important}
+.tools{grid-template-columns:1fr 1fr}.tools{display:grid;gap:8px}
+h2{font-size:1rem;margin:4px 0}
+@media print{:root{--bg:#fff;--card:#fff;--ink:#000;--line:#999;--in:#000;--out:#000}
+#f,#login,.tools,.count,.row button,#status{display:none!important}}
 </style>
 </head>
 <body>
 <main>
 <h1>خدمة مارمينا: الإيرادات والمصروفات</h1>
+<div class="box tools"><select id="view" aria-label="شهر العرض"></select><button id="install">اختصار على الموبايل</button><button id="csv">تصدير Excel</button><button id="print">طباعة التقرير</button></div>
 <div class="box sum">
   <div>الإيرادات<b class="in" id="tin">0</b></div>
   <div>المصروفات<b class="out" id="tout">0</b></div>
   <div>الرصيد<b id="bal">0</b></div>
 </div>
+<p id="open"></p>
 <form class="box" id="login">
   <input id="email" class="full" type="email" placeholder="البريد الإلكتروني" autocomplete="username" dir="ltr" required>
   <input id="pass" class="full" type="password" placeholder="كلمة السر" autocomplete="current-password" required>
   <button class="main">دخول</button>
 </form>
 <form class="box" id="f" hidden>
-  <select id="type"><option value="out">مصروف</option><option value="in">إيراد</option></select>
-  <input id="date" type="date" required aria-label="التاريخ">
-  <input id="amount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="المبلغ" required>
+  <select id="type" aria-label="النوع"><option value="out">مصروف</option><option value="in">إيراد</option><option value="kind">تبرع عيني (أصناف)</option></select>
   <select id="category" aria-label="البند" required></select>
-  <input id="note" class="full" placeholder="تفاصيل: اسم الصنف أو المناسبة (اختياري)">
+  <label>تاريخ التسجيل<input id="date" type="date" required></label>
+  <label>عن شهر<select id="month"></select></label>
+  <input id="qty" type="number" min="0" step="any" inputmode="decimal" placeholder="الكمية (موردة/مشتراة)">
+  <select id="unit" aria-label="الوحدة"><option>قطعة</option><option>علبة</option><option>كرتونة</option><option>رغيف</option><option>كيلو</option><option>كيس</option></select>
+  <input id="amount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="المبلغ الإجمالي">
+  <select id="method" aria-label="طريقة الدفع"><option>نقدي</option><option>إنستاباي</option><option>محفظة إلكترونية</option><option>تحويل بنكي</option></select>
+  <input id="party" placeholder="المورد / المتبرع / المسلِّم">
+  <input id="receipt" placeholder="رقم الإيصال أو الفاتورة">
+  <input id="note" class="full" placeholder="تفاصيل: اسم الصنف أو المناسبة">
   <button class="main" id="save">إضافة</button>
 </form>
-<div class="bar"><button id="csv">تصدير Excel</button><button id="logout" hidden>خروج</button></div>
-<p><small id="status" role="status"></small></p>
-<details class="box"><summary>إجمالي كل بند</summary><div id="cats"></div></details>
+<p><small id="status" role="status"></small> <button id="logout" hidden>خروج</button></p>
+<section class="box"><h2>تقرير البنود والكميات</h2><div id="cats"></div></section>
+<section class="box count"><h2>جرد العهدة النقدية</h2><input id="cash" type="number" step="0.01" inputmode="decimal" placeholder="الفلوس الموجودة فعليًا"><p id="diff"></p></section>
 <div id="weeks"></div>
 </main>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script>
-// الصق هنا بيانات مشروعك من Firebase
 const firebaseConfig = {
   apiKey: "AIzaSyD4hJXvG_H_WNAAFsr96QCM8OubOrW9Bb4",
   authDomain: "aghapy-14441.firebaseapp.com",
@@ -68,36 +85,63 @@ const firebaseConfig = {
   appId: "1:946821410150:web:e936c23d8b2f6b4629aca7"
 };
 const $ = id => document.getElementById(id);
-const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
-const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { $('status').textContent = 'تعذر الحفظ على الجهاز'; } };
-let data = [], editing = null, col = null, stop = null;
 const CATS = {
-  out: ['خبز','بسكويت','مأكولات أخرى','هدايا الأسبوع','هدايا المناسبات','مصروفات أخرى'],
+  out: ['خبز','بسكويت','مأكولات أخرى','هدايا الأسبوع','هدايا المناسبات','أدوات ومطبوعات','مواصلات','مصروفات أخرى'],
   in: ['عطاء أولى وتانية','عطاء تالتة ورابعة','عطاء خامسة وسادسة','اشتراكات','تبرعات']
 };
-const fill = () => $('category').innerHTML = CATS[$('type').value].map(c => `<option>${c}</option>`).join('');
-const byCat = l => ['in','out'].flatMap(t => CATS[t].map(c => [t, c, total(l.filter(r => r.category === c), t)])).filter(x => x[2])
-  .map(([t, c, v]) => `<div class="row"><div>${c}</div><b class="${t}">${fmt(v)}</b></div>`).join('');
-const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+CATS.kind = CATS.out;
+const FIELDS = ['date','month','category','qty','unit','amount','method','party','receipt','note'];
+let data = [], editing = null, col = null, stop = null, who = '';
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmt = n => n.toLocaleString('en-US', {maximumFractionDigits:2});
 const iso = d => new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 const weekStart = s => { const d = new Date(s + 'T12:00'); d.setDate(d.getDate() - (d.getDay() + 2) % 7); return iso(d); };
-const live = () => data.slice().sort((a, b) => b.date.localeCompare(a.date));
-const total = (l, t) => l.filter(r => r.type === t).reduce((s, r) => s + Math.round(r.amount * 100), 0) / 100;
+const mon = r => r.month || r.date.slice(0, 7);
+const mname = m => new Date(m + '-15T12:00').toLocaleDateString('ar-EG', {month:'long', year:'numeric'});
+const sum = (l, t) => l.filter(r => r.type === t).reduce((s, r) => s + Math.round((r.amount || 0) * 100), 0) / 100;
+const net = l => Math.round((sum(l, 'in') - sum(l, 'out')) * 100) / 100;
+const opt = (v, t) => `<option value="${esc(v)}">${esc(t)}</option>`;
+const fill = () => $('category').innerHTML = CATS[$('type').value].map(c => opt(c, c)).join('');
+
+function months() {
+  const n = new Date(), set = new Set(data.map(mon));
+  for (let i = -18; i <= 2; i++) set.add(iso(new Date(n.getFullYear(), n.getMonth() + i, 15)).slice(0, 7));
+  const keep = $('month').value || iso(n).slice(0, 7), view = $('view').value;
+  $('month').innerHTML = [...set].sort().reverse().map(m => opt(m, mname(m))).join('');
+  $('month').value = keep;
+  $('view').innerHTML = opt('', 'كل الشهور') + [...new Set(data.map(mon).concat(view || []))].sort().reverse().map(m => opt(m, mname(m))).join('');
+  $('view').value = view;
+}
+
+function report(l) {
+  return ['in','out','kind'].map(t => CATS[t].map(c => {
+    const x = l.filter(r => r.type === t && r.category === c);
+    if (!x.length) return '';
+    const q = {};
+    x.forEach(r => { if (r.qty) q[r.unit] = (q[r.unit] || 0) + r.qty; });
+    const qt = Object.entries(q).map(([u, n]) => fmt(n) + ' ' + esc(u)).join('، ');
+    return `<div class="row"><div>${c}${t === 'kind' ? ' (عيني)' : ''}<br><small>${qt}</small></div><b class="${t === 'kind' ? '' : t}">${t === 'kind' ? '' : fmt(sum(x, t))}</b></div>`;
+  }).join('')).join('') || '<p>لسه مفيش حركات.</p>';
+}
 
 function render() {
-  const all = live(), weeks = {};
-  $('tin').textContent = fmt(total(all, 'in'));
-  $('tout').textContent = fmt(total(all, 'out'));
-  $('bal').textContent = fmt(total(all, 'in') - total(all, 'out'));
-  $('cats').innerHTML = byCat(all) || '<p>لسه مفيش حركات.</p>';
-  all.forEach(r => (weeks[weekStart(r.date)] ||= []).push(r));
-  $('weeks').innerHTML = Object.keys(weeks).sort().reverse().map(w => {
-    const l = weeks[w], i = total(l, 'in'), o = total(l, 'out');
-    return `<section class="box"><div class="wh"><span>أسبوع ${w}</span><span><span class="in">+${fmt(i)}</span> <span class="out">−${fmt(o)}</span> = ${fmt(i - o)}</span></div>` +
-      `<details><summary>ملخص الأسبوع بالبنود</summary>${byCat(l)}</details>` +
-      l.map(r => `<div class="row"><div>${esc(r.category)}<br><small>${esc(r.date)} ${esc(r.note)}</small></div><b class="${r.type === 'in' ? 'in' : 'out'}">${fmt(Number(r.amount))}</b><button data-e="${esc(r.id)}">تعديل</button><button data-d="${esc(r.id)}">حذف</button></div>`).join('') + '</section>';
-  }).join('') || '<p>لسه مفيش حركات. سجّل أول إيراد أو مصروف من فوق.</p>';
+  months();
+  const v = $('view').value;
+  const list = data.filter(r => !v || mon(r) === v).sort((a, b) => b.date.localeCompare(a.date));
+  const opening = v ? net(data.filter(r => mon(r) < v)) : 0;
+  const bal = Math.round((opening + net(list)) * 100) / 100;
+  $('tin').textContent = fmt(sum(list, 'in'));
+  $('tout').textContent = fmt(sum(list, 'out'));
+  $('bal').textContent = fmt(bal);
+  $('open').textContent = v ? `تقرير ${mname(v)}، رصيد مرحل من قبله: ${fmt(opening)}` : 'إجمالي كل الشهور';
+  $('cats').innerHTML = report(list);
+  const total = net(data.filter(r => !r.method || r.method === 'نقدي')), c = $('cash').value;
+  const d = Math.round((Number(c) - total) * 100) / 100;
+  $('diff').textContent = `رصيد النقدية في الدفاتر (كل الشهور): ${fmt(total)}` + (c === '' ? '' : d === 0 ? '، مطابق' : d > 0 ? `، زيادة ${fmt(d)}` : `، عجز ${fmt(-d)}`);
+  const weeks = {};
+  list.forEach(r => (weeks[weekStart(r.date)] ||= []).push(r));
+  $('weeks').innerHTML = Object.keys(weeks).sort().reverse().map(w => `<section class="box"><div class="wh"><span>أسبوع ${w}</span><span><span class="in">+${fmt(sum(weeks[w], 'in'))}</span> <span class="out">−${fmt(sum(weeks[w], 'out'))}</span></span></div>` +
+    weeks[w].map(r => `<div class="row"><div>${esc(r.category)}${r.type === 'kind' ? ' (عيني)' : ''}${r.qty ? ' × ' + esc(r.qty) + ' ' + esc(r.unit) : ''}<br><small>${esc([r.date, 'عن ' + mname(mon(r)), r.method, r.party, r.receipt && 'إيصال ' + r.receipt, r.note, r.by].filter(Boolean).join('، '))}</small></div><b class="${r.type === 'kind' ? '' : r.type === 'in' ? 'in' : 'out'}">${fmt(r.amount || 0)}</b><button data-e="${esc(r.id)}">تعديل</button><button data-d="${esc(r.id)}">حذف</button></div>`).join('') + '</section>').join('');
 }
 
 const status = t => $('status').textContent = t;
@@ -105,63 +149,69 @@ const fail = e => status('حصل خطأ في المزامنة: ' + (e.code || e.
 
 $('f').onsubmit = e => {
   e.preventDefault();
-  const r = {id: editing || Date.now().toString(36) + Math.random().toString(36).slice(2, 8), date: $('date').value, type: $('type').value,
-    amount: Number($('amount').value), category: $('category').value, note: $('note').value.trim()};
+  const type = $('type').value, amount = Number($('amount').value), qty = Number($('qty').value);
+  if (type === 'kind' ? !(qty > 0) : !(amount > 0)) { alert(type === 'kind' ? 'اكتب الكمية' : 'اكتب المبلغ'); return; }
+  const prev = data.find(x => x.id === editing);
+  const r = {id: editing || Date.now().toString(36) + Math.random().toString(36).slice(2, 8), type, by: prev?.by || who};
+  FIELDS.forEach(k => r[k] = $(k).value.trim());
+  r.amount = type === 'kind' ? 0 : amount; r.qty = qty;
   col.doc(r.id).set(r).catch(fail);
   editing = null; $('save').textContent = 'إضافة';
-  $('amount').value = $('note').value = '';
+  ['qty','amount','party','receipt','note'].forEach(k => $(k).value = '');
 };
 $('weeks').onclick = e => {
   const {e: ed, d} = e.target.dataset, r = data.find(x => x.id === (ed || d));
   if (!r) return;
-  if (d) {
-    if (!confirm('تحذف الحركة دي؟')) return;
-    col.doc(r.id).delete().catch(fail);
-  } else {
-    editing = r.id;
-    $('type').value = r.type; fill();
-    ['date','amount','category','note'].forEach(k => $(k).value = r[k]);
-    $('save').textContent = 'حفظ التعديل'; scrollTo(0, 0);
-  }
+  if (d) { if (confirm('تحذف الحركة دي؟')) col.doc(r.id).delete().catch(fail); return; }
+  editing = r.id; $('type').value = r.type; fill();
+  FIELDS.forEach(k => { if (r[k] !== undefined) $(k).value = r[k]; });
+  $('month').value = mon(r);
+  $('save').textContent = 'حفظ التعديل'; $('f').scrollIntoView();
 };
-$('type').onchange = fill; fill();
+$('type').onchange = fill;
+$('date').onchange = () => $('month').value = $('date').value.slice(0, 7);
+$('view').onchange = render;
+$('cash').oninput = render;
+$('print').onclick = () => print();
 $('csv').onclick = () => {
-  const q = s => '"' + String(s).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
-  const rows = [['الأسبوع','التاريخ','النوع','البند','المبلغ','ملاحظات']].concat(live().map(r => [weekStart(r.date), r.date, r.type === 'in' ? 'إيراد' : 'مصروف', r.category, r.amount, r.note]));
+  const q = s => '"' + String(s ?? '').replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
+  const rows = [['عن شهر','الأسبوع','التاريخ','النوع','البند','الكمية','الوحدة','المبلغ','طريقة الدفع','المورد/المتبرع','رقم الإيصال','تفاصيل','سجلها']].concat(data.filter(r => !$('view').value || mon(r) === $('view').value).map(r => [mon(r), weekStart(r.date), r.date, {in:'إيراد', out:'مصروف', kind:'تبرع عيني'}[r.type], r.category, r.qty || '', r.qty ? r.unit : '', r.amount, r.method, r.party, r.receipt, r.note, r.by]));
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(x => x.map(q).join(',')).join('\n')], {type:'text/csv'}));
   a.download = 'marmina-service.csv'; a.click();
 };
-$('date').value = iso(new Date());
-render();
+let prompt_ = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); prompt_ = e; });
+$('install').onclick = () => {
+  if (prompt_) { prompt_.prompt(); prompt_ = null; }
+  else alert('أندرويد (Chrome): القائمة ⋮ ثم "إضافة إلى الشاشة الرئيسية".\nآيفون (Safari): زر المشاركة ثم "إضافة إلى الشاشة الرئيسية".');
+};
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
-if (firebaseConfig.apiKey === 'PASTE') {
-  status('لسه محتاج تلصق بيانات Firebase جوه الملف.');
-} else {
-  firebase.initializeApp(firebaseConfig);
-  const auth = firebase.auth(), db = firebase.firestore();
-  db.enablePersistence({synchronizeTabs: true}).catch(() => {});
-  $('login').onsubmit = e => {
-    e.preventDefault();
-    auth.signInWithEmailAndPassword($('email').value.trim(), $('pass').value)
-      .then(() => $('pass').value = '')
-      .catch(() => status('تعذر الدخول. راجع البريد وكلمة السر والإنترنت.'));
-  };
-  $('logout').onclick = () => auth.signOut();
-  auth.onAuthStateChanged(user => {
-    if (stop) stop();
-    $('login').hidden = !!user;
-    $('f').hidden = $('logout').hidden = !user;
-    data = []; render(); status('');
-    if (!user) return;
-    col = db.collection('entries');
-    stop = col.onSnapshot({includeMetadataChanges: true}, snap => {
-      data = snap.docs.map(d => d.data()); render();
-      status(snap.metadata.hasPendingWrites ? 'محفوظ على الجهاز، في انتظار المزامنة'
-        : snap.metadata.fromCache ? 'بيانات محفوظة على الجهاز' : 'متزامن');
-    }, fail);
-  });
-}
+$('date').value = iso(new Date()); fill(); render();
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth(), db = firebase.firestore();
+db.enablePersistence({synchronizeTabs: true}).catch(() => {});
+$('login').onsubmit = e => {
+  e.preventDefault();
+  auth.signInWithEmailAndPassword($('email').value.trim(), $('pass').value)
+    .then(() => $('pass').value = '')
+    .catch(() => status('تعذر الدخول. راجع البريد وكلمة السر والإنترنت.'));
+};
+$('logout').onclick = () => auth.signOut();
+auth.onAuthStateChanged(user => {
+  if (stop) stop();
+  $('login').hidden = !!user;
+  $('f').hidden = $('logout').hidden = !user;
+  who = user ? user.email.split('@')[0] : '';
+  data = []; render(); status('');
+  if (!user) return;
+  col = db.collection('entries');
+  stop = col.onSnapshot({includeMetadataChanges: true}, snap => {
+    data = snap.docs.map(d => d.data()); render();
+    status(snap.metadata.hasPendingWrites ? 'محفوظ على الجهاز، في انتظار المزامنة' : snap.metadata.fromCache ? 'بيانات محفوظة على الجهاز' : 'متزامن');
+  }, fail);
+});
 </script>
 </body>
 </html>
