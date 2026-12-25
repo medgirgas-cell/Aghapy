@@ -27,6 +27,7 @@ button{cursor:pointer;font-weight:600}
 .wh{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;font-weight:600}
 small{opacity:.75}
 .bar{display:flex;gap:8px;margin-bottom:12px}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
@@ -37,7 +38,12 @@ small{opacity:.75}
   <div>المصروفات<b class="out" id="tout">0</b></div>
   <div>الرصيد<b id="bal">0</b></div>
 </div>
-<form class="box" id="f">
+<form class="box" id="login">
+  <input id="email" class="full" type="email" placeholder="البريد الإلكتروني" autocomplete="username" dir="ltr" required>
+  <input id="pass" class="full" type="password" placeholder="كلمة السر" autocomplete="current-password" required>
+  <button class="main">دخول</button>
+</form>
+<form class="box" id="f" hidden>
   <select id="type"><option value="out">مصروف</option><option value="in">إيراد</option></select>
   <input id="date" type="date" required aria-label="التاريخ">
   <input id="amount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="المبلغ" required>
@@ -45,22 +51,26 @@ small{opacity:.75}
   <input id="note" class="full" placeholder="تفاصيل: اسم الصنف أو المناسبة (اختياري)">
   <button class="main" id="save">إضافة</button>
 </form>
-<div class="bar"><button id="sync">مزامنة</button><button id="csv">تصدير Excel</button></div>
+<div class="bar"><button id="csv">تصدير Excel</button><button id="logout" hidden>خروج</button></div>
 <p><small id="status" role="status"></small></p>
 <details class="box"><summary>إجمالي كل بند</summary><div id="cats"></div></details>
 <div id="weeks"></div>
-<details class="box">
-  <summary>إعدادات المزامنة</summary>
-  <p><input id="url" placeholder="رابط Web App (ينتهي بـ /exec)" dir="ltr"></p>
-  <p><input id="key" type="password" placeholder="كلمة السر"></p>
-  <button id="cfg">حفظ الإعدادات</button>
-</details>
 </main>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script>
+// الصق هنا بيانات مشروعك من Firebase
+const firebaseConfig = {
+  apiKey: "PASTE",
+  authDomain: "PASTE",
+  projectId: "PASTE",
+  appId: "PASTE"
+};
 const $ = id => document.getElementById(id);
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
 const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { $('status').textContent = 'تعذر الحفظ على الجهاز'; } };
-let data = load('svc_data', []), cfg = load('svc_cfg', {url:'', key:''}), editing = null, busy = false, again = false;
+let data = [], editing = null, col = null, stop = null;
 const CATS = {
   out: ['خبز','بسكويت','مأكولات أخرى','هدايا الأسبوع','هدايا المناسبات','مصروفات أخرى'],
   in: ['عطاء أولى وتانية','عطاء تالتة ورابعة','عطاء خامسة وسادسة','اشتراكات','تبرعات']
@@ -72,7 +82,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':
 const fmt = n => n.toLocaleString('en-US', {maximumFractionDigits:2});
 const iso = d => new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 const weekStart = s => { const d = new Date(s + 'T12:00'); d.setDate(d.getDate() - (d.getDay() + 2) % 7); return iso(d); };
-const live = () => data.filter(r => !r.deleted).sort((a, b) => b.date.localeCompare(a.date));
+const live = () => data.slice().sort((a, b) => b.date.localeCompare(a.date));
 const total = (l, t) => l.filter(r => r.type === t).reduce((s, r) => s + Math.round(r.amount * 100), 0) / 100;
 
 function render() {
@@ -90,41 +100,23 @@ function render() {
   }).join('') || '<p>لسه مفيش حركات. سجّل أول إيراد أو مصروف من فوق.</p>';
 }
 
-async function sync() {
-  if (!cfg.url) { $('status').textContent = 'محفوظ على الجهاز ده بس. اضبط إعدادات المزامنة.'; return; }
-  if (busy) { again = true; return; }
-  busy = true; $('status').textContent = 'جاري المزامنة…';
-  try {
-    const res = await (await fetch(cfg.url, {method:'POST', body: JSON.stringify({key: cfg.key, records: data})})).json();
-    if (res.error) throw new Error(res.error);
-    const map = {};
-    res.records.concat(data).forEach(r => { if (!map[r.id] || r.updatedAt > map[r.id].updatedAt) map[r.id] = r; });
-    data = Object.values(map); store('svc_data', data); render();
-    $('status').textContent = 'تمت المزامنة ' + new Date().toLocaleTimeString('ar-EG');
-  } catch (e) {
-    $('status').textContent = 'المزامنة فشلت (' + e.message + '). البيانات محفوظة على الجهاز.';
-  }
-  busy = false;
-  if (again) { again = false; sync(); }
-}
-
-function commit() { store('svc_data', data); render(); sync(); }
+const status = t => $('status').textContent = t;
+const fail = e => status('حصل خطأ في المزامنة: ' + (e.code || e.message));
 
 $('f').onsubmit = e => {
   e.preventDefault();
   const r = {id: editing || Date.now().toString(36) + Math.random().toString(36).slice(2, 8), date: $('date').value, type: $('type').value,
-    amount: Number($('amount').value), category: $('category').value, note: $('note').value.trim(), updatedAt: Date.now(), deleted: false};
-  data = data.filter(x => x.id !== r.id).concat(r);
+    amount: Number($('amount').value), category: $('category').value, note: $('note').value.trim()};
+  col.doc(r.id).set(r).catch(fail);
   editing = null; $('save').textContent = 'إضافة';
   $('amount').value = $('note').value = '';
-  commit();
 };
 $('weeks').onclick = e => {
   const {e: ed, d} = e.target.dataset, r = data.find(x => x.id === (ed || d));
   if (!r) return;
   if (d) {
     if (!confirm('تحذف الحركة دي؟')) return;
-    r.deleted = true; r.updatedAt = Date.now(); commit();
+    col.doc(r.id).delete().catch(fail);
   } else {
     editing = r.id;
     $('type').value = r.type; fill();
@@ -133,8 +125,6 @@ $('weeks').onclick = e => {
   }
 };
 $('type').onchange = fill; fill();
-$('cfg').onclick = () => { cfg = {url: $('url').value.trim(), key: $('key').value}; store('svc_cfg', cfg); sync(); };
-$('sync').onclick = sync;
 $('csv').onclick = () => {
   const q = s => '"' + String(s).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
   const rows = [['الأسبوع','التاريخ','النوع','البند','المبلغ','ملاحظات']].concat(live().map(r => [weekStart(r.date), r.date, r.type === 'in' ? 'إيراد' : 'مصروف', r.category, r.amount, r.note]));
@@ -143,10 +133,35 @@ $('csv').onclick = () => {
   a.download = 'marmina-service.csv'; a.click();
 };
 $('date').value = iso(new Date());
-$('url').value = cfg.url; $('key').value = cfg.key;
-addEventListener('online', sync);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
-render(); sync();
+render();
+
+if (firebaseConfig.apiKey === 'PASTE') {
+  status('لسه محتاج تلصق بيانات Firebase جوه الملف.');
+} else {
+  firebase.initializeApp(firebaseConfig);
+  const auth = firebase.auth(), db = firebase.firestore();
+  db.enablePersistence({synchronizeTabs: true}).catch(() => {});
+  $('login').onsubmit = e => {
+    e.preventDefault();
+    auth.signInWithEmailAndPassword($('email').value.trim(), $('pass').value)
+      .then(() => $('pass').value = '')
+      .catch(() => status('تعذر الدخول. راجع البريد وكلمة السر والإنترنت.'));
+  };
+  $('logout').onclick = () => auth.signOut();
+  auth.onAuthStateChanged(user => {
+    if (stop) stop();
+    $('login').hidden = !!user;
+    $('f').hidden = $('logout').hidden = !user;
+    data = []; render(); status('');
+    if (!user) return;
+    col = db.collection('entries');
+    stop = col.onSnapshot({includeMetadataChanges: true}, snap => {
+      data = snap.docs.map(d => d.data()); render();
+      status(snap.metadata.hasPendingWrites ? 'محفوظ على الجهاز، في انتظار المزامنة'
+        : snap.metadata.fromCache ? 'بيانات محفوظة على الجهاز' : 'متزامن');
+    }, fail);
+  });
+}
 </script>
 </body>
 </html>
